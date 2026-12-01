@@ -2,11 +2,19 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 const files = vi.hoisted(() => ({ readFile: vi.fn(), writeFile: vi.fn(), mkdir: vi.fn(), chmod: vi.fn(), unlink: vi.fn(), open: vi.fn() }))
 vi.mock('node:fs/promises', () => files)
 import { inspectBridgeLock, describeBridgeLock, bridgeStartBlocker, bridgeLockMetadata, type BridgeLockState } from '../../src/bridge/bridge-lock.js'
+import { acquireBridgeLock } from '../../src/bridge/bridge-ownership.js'
+import type { ProcessIdentity, ProcessIdentityProbe, ProcessLivenessInspection } from '../../src/bridge/process-identity.js'
 import { acquireLock } from '../../src/bridge/auth.js'
 import { saveContextTokensThrottled, flushContextTokens } from '../../src/bridge/transport-state.js'
 
 describe('bridge lock diagnostics', () => {
   const owner = { pid: 123456, sessionId: 'other-session' }
+  const bootId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+  const foreignBootId = '11111111-2222-3333-4444-555555555555'
+  const staticProbe = (current: ProcessIdentity, inspected: ProcessLivenessInspection | null = null): ProcessIdentityProbe => ({
+    getCurrent: vi.fn(async () => current),
+    inspectProcess: vi.fn(async () => inspected),
+  })
   beforeEach(() => {
     vi.clearAllMocks()
     files.readFile.mockResolvedValue(JSON.stringify(owner))
@@ -92,6 +100,98 @@ describe('bridge lock diagnostics', () => {
     expect(process.kill).not.toHaveBeenCalled()
     expect((await acquireLock('mine')).success).toBe(true)
     expect((await acquireLock('different')).success).toBe(false)
+    expect(files.writeFile).not.toHaveBeenCalled()
+  })
+
+  it('treats a live PID with a foreign boot id as stale and takes over', async () => {
+    files.readFile.mockResolvedValue(JSON.stringify({ ...owner, protocol: 1, bootId }))
+    const probe = staticProbe({ bootId: foreignBootId })
+    expect(await inspectBridgeLock('mock-lock', probe)).toEqual({ kind: 'stale', ...owner, protocol: 1 })
+    expect((await acquireBridgeLock('mock-lock', 'new-session', probe)).success).toBe(true)
+    expect(files.writeFile).toHaveBeenCalledTimes(1)
+  })
+
+  it('treats a live PID whose process start differs from the inspection as stale', async () => {
+    files.readFile.mockResolvedValue(JSON.stringify({ ...owner, bootId, processStart: 'linux-ticks:1000' }))
+    const probe = staticProbe({ bootId, processStart: 'linux-ticks:1' }, { processStart: 'linux-ticks:2000' })
+    expect(await inspectBridgeLock('mock-lock', probe)).toEqual({ kind: 'stale', ...owner })
+  })
+
+  it('keeps a live owner whose recorded identity matches this boot', async () => {
+    files.readFile.mockResolvedValue(JSON.stringify({ ...owner, bootId, processStart: 'linux-ticks:1000' }))
+    const probe = staticProbe({ bootId, processStart: 'linux-ticks:1' }, { processStart: 'linux-ticks:1000' })
+    expect(await inspectBridgeLock('mock-lock', probe)).toEqual({ kind: 'other', ...owner })
+    expect((await acquireBridgeLock('mock-lock', 'new-session', probe)).success).toBe(false)
+    expect(files.writeFile).not.toHaveBeenCalled()
+  })
+
+  it('treats a zombie owner as stale', async () => {
+    files.readFile.mockResolvedValue(JSON.stringify({ ...owner, processStart: 'linux-ticks:1000' }))
+    const probe = staticProbe({}, { dead: true, processStart: 'linux-ticks:1000' })
+    expect(await inspectBridgeLock('mock-lock', probe)).toEqual({ kind: 'stale', ...owner })
+  })
+
+  it('treats a same-process lock with a foreign boot id as stale without probing the PID', async () => {
+    files.readFile.mockResolvedValue(JSON.stringify({ pid: process.pid, sessionId: 'mine', bootId }))
+    const probe = staticProbe({ bootId: foreignBootId })
+    expect(await inspectBridgeLock('mock-lock', probe)).toEqual({ kind: 'stale', pid: process.pid, sessionId: 'mine' })
+    expect(process.kill).not.toHaveBeenCalled()
+  })
+
+  it('treats a same-process lock with a reused process start as stale', async () => {
+    files.readFile.mockResolvedValue(JSON.stringify({ pid: process.pid, sessionId: 'mine', processStart: 'linux-ticks:1000' }))
+    const probe = staticProbe({ processStart: 'linux-ticks:2000' })
+    expect(await inspectBridgeLock('mock-lock', probe)).toEqual({ kind: 'stale', pid: process.pid, sessionId: 'mine' })
+    expect(process.kill).not.toHaveBeenCalled()
+  })
+
+  it('keeps same-process protection for a matching identity', async () => {
+    files.readFile.mockResolvedValue(JSON.stringify({ pid: process.pid, sessionId: 'mine', bootId, processStart: 'linux-ticks:1000' }))
+    const probe = staticProbe({ bootId, processStart: 'linux-ticks:1000' })
+    expect(await inspectBridgeLock('mock-lock', probe)).toEqual({ kind: 'current', pid: process.pid, sessionId: 'mine' })
+    expect(process.kill).not.toHaveBeenCalled()
+  })
+
+  it('keeps same-process protection for legacy locks without consulting the probe', async () => {
+    files.readFile.mockResolvedValue(JSON.stringify({ pid: process.pid, sessionId: 'mine' }))
+    const probe = staticProbe({ bootId: foreignBootId, processStart: 'linux-ticks:2000' })
+    expect(await inspectBridgeLock('mock-lock', probe)).toEqual({ kind: 'current', pid: process.pid, sessionId: 'mine' })
+    expect(probe.getCurrent).not.toHaveBeenCalled()
+    expect(probe.inspectProcess).not.toHaveBeenCalled()
+    expect(process.kill).not.toHaveBeenCalled()
+  })
+
+  it('fails safe to other when process start schemes differ', async () => {
+    files.readFile.mockResolvedValue(JSON.stringify({ ...owner, processStart: 'linux-ticks:1000' }))
+    const probe = staticProbe({}, { processStart: 'darwin-lstart:Mon Dec 1 14:43:17 2025' })
+    expect(await inspectBridgeLock('mock-lock', probe)).toEqual({ kind: 'other', ...owner })
+    files.readFile.mockResolvedValue(JSON.stringify({ pid: process.pid, sessionId: 'mine', processStart: 'linux-ticks:1000' }))
+    const selfProbe = staticProbe({ processStart: 'darwin-lstart:Mon Dec 1 14:43:17 2025' })
+    expect(await inspectBridgeLock('mock-lock', selfProbe)).toEqual({ kind: 'current', pid: process.pid, sessionId: 'mine' })
+  })
+
+  it('falls back to the PID liveness check for legacy locks and unavailable probes', async () => {
+    files.readFile.mockResolvedValue(JSON.stringify(owner))
+    const probe = staticProbe({}, null)
+    expect(await inspectBridgeLock('mock-lock', probe)).toEqual({ kind: 'other', ...owner })
+    vi.mocked(process.kill).mockImplementation(() => { throw Object.assign(new Error('exited'), { code: 'ESRCH' }) })
+    expect(await inspectBridgeLock('mock-lock', staticProbe({}, null))).toEqual({ kind: 'stale', ...owner })
+  })
+
+  it('normalizes uppercase boot ids and ignores malformed lock boot ids instead of stealing a live lock', async () => {
+    files.readFile.mockResolvedValue(JSON.stringify({ ...owner, bootId: bootId.toUpperCase(), processStart: 'linux-ticks:1000' }))
+    const probe = staticProbe({ bootId, processStart: 'linux-ticks:1' }, { processStart: 'linux-ticks:1000' })
+    expect(await inspectBridgeLock('mock-lock', probe)).toEqual({ kind: 'other', ...owner })
+    files.readFile.mockResolvedValue(JSON.stringify({ ...owner, bootId: 'not-a-uuid', processStart: 'linux-ticks:1000' }))
+    expect(await inspectBridgeLock('mock-lock', probe)).toEqual({ kind: 'other', ...owner })
+  })
+
+  it.each(['EPERM', 'EACCES'])('never steals an identity-bearing lock when the PID probe fails with %s', async code => {
+    files.readFile.mockResolvedValue(JSON.stringify({ ...owner, bootId, processStart: 'linux-ticks:1000' }))
+    const probe = staticProbe({ bootId, processStart: 'linux-ticks:1000' }, { processStart: 'linux-ticks:1000' })
+    vi.mocked(process.kill).mockImplementation(() => { throw Object.assign(new Error('probe'), { code }) })
+    expect(await inspectBridgeLock('mock-lock', probe)).toMatchObject({ kind: 'unknown', pid: owner.pid })
+    expect((await acquireBridgeLock('mock-lock', 'new-session', probe)).success).toBe(false)
     expect(files.writeFile).not.toHaveBeenCalled()
   })
 })

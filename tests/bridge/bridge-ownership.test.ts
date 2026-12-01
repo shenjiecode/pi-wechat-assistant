@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { acquireBridgeLock, releaseBridgeLock, requestBridgeHandoff, handoffRequested } from '../../src/bridge/bridge-ownership.js'
 import { inspectBridgeLock } from '../../src/bridge/bridge-lock.js'
+import { defaultProcessIdentityProbe, type ProcessIdentityProbe } from '../../src/bridge/process-identity.js'
 
 describe('cooperative ownership with real filesystem contention', () => {
   let directory: string
@@ -13,8 +15,19 @@ describe('cooperative ownership with real filesystem contention', () => {
     directory = await fs.mkdtemp(path.join(root, 'bridge-ownership-'))
     file = path.join(directory, 'session.lock')
   })
-  afterEach(async () => { vi.restoreAllMocks(); await fs.rm(directory, { recursive: true, force: true }) })
+  afterEach(async () => {
+    vi.restoreAllMocks()
+    for (const child of children) child.kill('SIGKILL')
+    children.length = 0
+    await fs.rm(directory, { recursive: true, force: true })
+  })
+  const children: ChildProcess[] = []
   const owner = () => ({ kind: 'current' as const, pid: process.pid, sessionId: 'old', protocol: 1 })
+  const spawnLiveHolder = () => {
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 60_000)'], { stdio: 'ignore' })
+    children.push(child)
+    return child
+  }
 
   it('allows only one concurrent acquisition', async () => {
     const results = await Promise.all(Array.from({ length: 8 }, (_, i) => acquireBridgeLock(file, `session-${i}`)))
@@ -41,7 +54,10 @@ describe('cooperative ownership with real filesystem contention', () => {
 
   it('leaves the old lock intact on timeout and removes the request', async () => {
     await acquireBridgeLock(file, 'old')
-    await expect(requestBridgeHandoff(file, owner(), 40)).rejects.toMatchObject({ code: 'HANDOFF_TIMEOUT', message: expect.stringContaining('不会继续后台重试') })
+    const error = await requestBridgeHandoff(file, owner(), 40).then(() => { throw new Error('expected timeout') }, error => error as Error & { code?: string })
+    expect(error.code).toBe('HANDOFF_TIMEOUT')
+    expect(error.message).toContain('不会继续后台重试')
+    expect(error.message).toContain('session.lock')
     expect(await inspectBridgeLock(file)).toMatchObject({ sessionId: 'old' })
     expect(await handoffRequested(file, 'old')).toBe(false)
   })
@@ -132,5 +148,64 @@ describe('cooperative ownership with real filesystem contention', () => {
     expect(await inspectBridgeLock(file)).toMatchObject({ kind: 'stale' })
     const results = await Promise.all(['a', 'b', 'c'].map(id => acquireBridgeLock(file, id)))
     expect(results.filter(result => result.success)).toHaveLength(1)
+  })
+
+  it('records the probe identity in newly written locks', async () => {
+    const identity = await defaultProcessIdentityProbe.getCurrent()
+    expect((await acquireBridgeLock(file, 'identity')).success).toBe(true)
+    const lock = JSON.parse(await fs.readFile(file, 'utf8'))
+    if (identity.bootId) expect(lock.bootId).toBe(identity.bootId)
+    if (identity.processStart) expect(lock.processStart).toBe(identity.processStart)
+    if (process.platform === 'linux') {
+      expect(lock.bootId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)
+      expect(lock.processStart).toMatch(/^linux-ticks:\d+$/)
+    }
+  })
+
+  it('records an injected probe identity verbatim', async () => {
+    const probe: ProcessIdentityProbe = {
+      getCurrent: async () => ({ bootId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', processStart: 'linux-ticks:424242' }),
+      inspectProcess: async () => null,
+    }
+    expect((await acquireBridgeLock(file, 'injected', probe)).success).toBe(true)
+    expect(JSON.parse(await fs.readFile(file, 'utf8'))).toMatchObject({
+      pid: process.pid, sessionId: 'injected', protocol: 1,
+      bootId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', processStart: 'linux-ticks:424242',
+    })
+  })
+
+  it('takes over a live reused PID when the boot id mismatches', async () => {
+    const child = spawnLiveHolder()
+    const identity = await defaultProcessIdentityProbe.getCurrent()
+    if (!identity.bootId) return // this platform cannot verify boot identity; fail-closed behavior is covered elsewhere
+    await fs.writeFile(file, JSON.stringify({ pid: child.pid, sessionId: 'live', protocol: 1, bootId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' }))
+    expect((await acquireBridgeLock(file, 'new')).success).toBe(true)
+    expect(await inspectBridgeLock(file)).toMatchObject({ sessionId: 'new', pid: process.pid })
+  })
+
+  it('takes over a live reused PID when the process start mismatches', async () => {
+    const child = spawnLiveHolder()
+    const inspected = await defaultProcessIdentityProbe.inspectProcess(child.pid)
+    if (!inspected?.processStart) return // this platform cannot verify process start times
+    const mismatch = inspected.processStart.startsWith('darwin-lstart:')
+      ? (inspected.processStart === 'darwin-lstart:Thu Jan 1 00:00:00 1970' ? 'darwin-lstart:Fri Jan 2 00:00:00 1970' : 'darwin-lstart:Thu Jan 1 00:00:00 1970')
+      : (inspected.processStart === 'linux-ticks:0' ? 'linux-ticks:1' : 'linux-ticks:0')
+    await fs.writeFile(file, JSON.stringify({ pid: child.pid, sessionId: 'live', protocol: 1, processStart: mismatch }))
+    expect((await acquireBridgeLock(file, 'new')).success).toBe(true)
+    expect(await inspectBridgeLock(file)).toMatchObject({ sessionId: 'new', pid: process.pid })
+  })
+
+  it('keeps a live owner whose recorded identity matches this boot', async () => {
+    const child = spawnLiveHolder()
+    const identity = await defaultProcessIdentityProbe.getCurrent()
+    const inspected = await defaultProcessIdentityProbe.inspectProcess(child.pid)
+    const lockIdentity = {
+      ...(identity.bootId ? { bootId: identity.bootId } : {}),
+      ...(identity.processStart && inspected?.processStart ? { processStart: inspected.processStart } : {}),
+    }
+    if (!lockIdentity.bootId && !lockIdentity.processStart) return // unsupported platform: PID-only checks stay fail-closed
+    await fs.writeFile(file, JSON.stringify({ pid: child.pid, sessionId: 'live', protocol: 1, ...lockIdentity }))
+    expect((await acquireBridgeLock(file, 'new')).success).toBe(false)
+    expect(await inspectBridgeLock(file)).toMatchObject({ sessionId: 'live' })
   })
 })
