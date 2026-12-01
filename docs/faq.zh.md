@@ -45,6 +45,8 @@
 
 `/wechat config handoff auto` 可在交互界面中跳过协作交接确认；无界面会话不会自动接管。交接转移的是桥接，不会搬移旧对话历史，也不会取消旧 AI 任务。不要通过手动删除活跃会话的锁文件绕过归属检查。
 
+针对确实已退出的会话有一个例外：如果交接超时，且旧会话是异常退出的，其 PID 可能已被无关进程复用，锁文件会因此一直表现为存活。仅在确认没有其他 pi 会话正在运行后，才删除 `~/.pi/agent/wechat-assistant/session.lock`，再重新执行 `/wechat start`。
+
 这个配置同时适用于手动 `/wechat start` 和自动启动，保存配置本身不会立即切换桥接。执行 `/wechat config auto-start on` 时，如果尚未开启自动接管，会引导选择推荐的自动接管；也可在 `/wechat config` →「持锁接管方式」→「自动接管」中设置。验证步骤和 30 秒超时行为见[双会话实操教程](https://github.com/shenjiecode/pi-wechat-assistant/blob/main/docs/tutorial.zh.md)。目前不支持 `/wechat start!`。
 
 ## 电脑上的对话没有同步到微信

@@ -1,31 +1,50 @@
 import { readFile } from 'node:fs/promises'
+import { defaultProcessIdentityProbe, parseBootId, sameProcessStartScheme, type ProcessIdentity, type ProcessIdentityProbe } from './process-identity.js'
 
 export type BridgeLockState =
   | { kind: 'missing' }
   | { kind: 'unknown'; reason: string; pid?: number }
   | { kind: 'current' | 'other' | 'stale'; pid: number; sessionId: string; protocol?: number }
 
-/** Read-only diagnostic. A live PID is evidence of lock ownership, not bridge health. */
-export async function inspectBridgeLock(file: string): Promise<BridgeLockState> {
+/** Read-only diagnostic. A live PID is evidence of lock ownership, not bridge health.
+ * Boot identity and process start time guard against PID reuse; unavailable probes
+ * degrade to the plain PID liveness check, which fails closed. */
+export async function inspectBridgeLock(file: string, probe: ProcessIdentityProbe = defaultProcessIdentityProbe): Promise<BridgeLockState> {
   let value: unknown
   try { value = JSON.parse(await readFile(file, 'utf8')) }
   catch (error) {
     return (error as NodeJS.ErrnoException).code === 'ENOENT'
       ? { kind: 'missing' } : { kind: 'unknown', reason: '锁文件不可读或格式无效' }
   }
-  const lock = value as { pid?: unknown; sessionId?: unknown; protocol?: unknown } | null
+  const lock = value as { pid?: unknown; sessionId?: unknown; protocol?: unknown; bootId?: unknown; processStart?: unknown } | null
   if (!lock || typeof lock.pid !== 'number' || !Number.isSafeInteger(lock.pid) || lock.pid <= 0
     || typeof lock.sessionId !== 'string' || !lock.sessionId.trim()) {
     return { kind: 'unknown', reason: '锁文件内容无效' }
   }
   const owner = { pid: lock.pid, sessionId: lock.sessionId, ...(lock.protocol === 1 ? { protocol: 1 } : {}) }
-  if (lock.pid === process.pid) return { kind: 'current', ...owner }
-  try { process.kill(lock.pid, 0); return { kind: 'other', ...owner } }
+  const lockBootId = typeof lock.bootId === 'string' ? parseBootId(lock.bootId) ?? '' : ''
+  const lockProcessStart = typeof lock.processStart === 'string' ? lock.processStart.trim() : ''
+  const current = lockBootId || (lock.pid === process.pid && lockProcessStart)
+    ? await probe.getCurrent().catch((): ProcessIdentity => ({})) : undefined
+  const currentBootId = current?.bootId ? parseBootId(current.bootId) ?? '' : ''
+  // A different boot session proves reuse of this PID, including our own after a reboot.
+  if (lockBootId && currentBootId && lockBootId !== currentBootId) return { kind: 'stale', ...owner }
+  if (lock.pid === process.pid) {
+    const reused = Boolean(lockProcessStart && current?.processStart
+      && sameProcessStartScheme(lockProcessStart, current.processStart) && lockProcessStart !== current.processStart)
+    return reused ? { kind: 'stale', ...owner } : { kind: 'current', ...owner }
+  }
+  try { process.kill(lock.pid, 0) }
   catch (error) {
     const code = (error as NodeJS.ErrnoException).code
     return code === 'ESRCH' ? { kind: 'stale', ...owner }
       : { kind: 'unknown', pid: lock.pid, reason: code === 'EPERM' ? '无权限检查持锁进程' : '无法检查持锁进程' }
   }
+  const inspected = await probe.inspectProcess(lock.pid).catch(() => null)
+  if (inspected?.dead) return { kind: 'stale', ...owner }
+  const reused = Boolean(lockProcessStart && inspected?.processStart
+    && sameProcessStartScheme(lockProcessStart, inspected.processStart) && lockProcessStart !== inspected.processStart)
+  return reused ? { kind: 'stale', ...owner } : { kind: 'other', ...owner }
 }
 
 export function describeBridgeLock(state: BridgeLockState): string {
