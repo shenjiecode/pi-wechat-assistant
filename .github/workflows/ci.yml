@@ -34,6 +34,10 @@ jobs:
 
       - run: npm run check
 
+      - name: Check package contents with npm 12
+        if: matrix.node == 24
+        run: npm exec --yes --package=npm@12 -- npm run check:package
+
       - run: npm run typecheck:pi
         if: runner.os == 'Linux' && matrix.node == 22
 
