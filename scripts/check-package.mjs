@@ -11,9 +11,14 @@ const result = spawnSync(process.execPath, [
 ], { cwd: root, encoding: 'utf8', windowsHide: true })
 if (result.error) throw result.error
 assert.equal(result.status, 0, result.stderr || 'npm pack failed')
-const [pack] = JSON.parse(result.stdout)
-const files = new Set(pack.files.map(file => file.path))
 const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
+const output = JSON.parse(result.stdout)
+// npm <=11 returns an array; npm 12 keys the results by package name.
+const pack = Array.isArray(output)
+  ? output.find(entry => entry.name === manifest.name)
+  : output?.[manifest.name]
+assert(pack && Array.isArray(pack.files), `Missing npm pack file list for ${manifest.name}`)
+const files = new Set(pack.files.map(file => file.path))
 
 async function sourceFiles(directory) {
   const entries = await readdir(new URL(`../${directory}/`, import.meta.url), { withFileTypes: true })
