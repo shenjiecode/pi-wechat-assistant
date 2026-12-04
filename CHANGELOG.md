@@ -8,6 +8,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-04
+
+### English
+
+- Fix RPC session startup hanging on an unanswered bridge takeover dialog (#64, thanks to @neo-w2z). Takeover prompts and automatic handoff now require the interactive TUI; RPC, JSON and print hosts report the lock instead. Stop the bridge in the owning session before starting it in a non-TUI host.
+- Support both npm 11 and npm 12 package-inspection output formats and add npm 12 checks to Linux/Windows CI (#65).
+- Update the development Pi SDK to 1.7.0 and Node.js type declarations to 22.20.7 (#63). The minimum supported Pi version remains 1.2.0; users update their own Pi installation separately.
+
+### 中文
+
+- 修复 RPC 会话因无人应答的桥接接管弹窗而卡在启动阶段的问题（#64，感谢 @neo-w2z）。接管确认和自动交接现在仅限交互式 TUI；RPC、JSON、print 宿主改为报告锁占用，需要先在持锁会话停止桥接，再在新宿主启动。
+- 兼容 npm 11、npm 12 的打包检查输出格式，并在 Linux/Windows CI 中增加 npm 12 检查（#65）。
+- 更新开发用 Pi SDK 至 1.7.0、Node.js 类型声明至 22.20.7（#63）。最低支持的 Pi 版本仍为 1.2.0，用户已安装的 Pi 需自行更新。
+
 ## [1.0.1] - 2026-12-01
 
 ### English

@@ -5,7 +5,7 @@
 ## 环境准备
 
 - 运行时 Node.js >= 20.3；运行 Pi SDK 与 E2E 测试需要 Node.js >= 22.19（或 24），以开发版 Pi 的要求为准。
-- Pi 基线：[`@earendil-works/pi-coding-agent >= 1.2.0`](https://github.com/earendil-works/pi)（peerDependency）；开发环境安装 1.6.x。
+- Pi 基线：[`@earendil-works/pi-coding-agent >= 1.2.0`](https://github.com/earendil-works/pi)（peerDependency）；开发环境锁定 1.7.0。
 - Pi 直接加载 TypeScript 入口，无需构建步骤，也没有生成 `dist/` 目录。
 
 ```bash

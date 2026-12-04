@@ -73,6 +73,6 @@ export function bridgeStartBlocker(state: BridgeLockState, interactive: boolean)
   }
   if (!interactive) return {
     code: 'HANDOFF_NON_INTERACTIVE',
-    message: `微信桥接未启动：当前为无界面或非交互模式，不会自动请求交接。持锁会话 PID ${state.pid}；请在旧会话执行 /wechat stop，或使用交互界面的 /wechat start。`,
+    message: `微信桥接未启动：当前不是交互式 TUI（无界面或非交互模式，如 RPC / bot 会话），不会弹出接管确认。持锁会话 PID ${state.pid}；请先在旧会话执行 /wechat stop，再在本会话执行 /wechat start。`,
   }
 }

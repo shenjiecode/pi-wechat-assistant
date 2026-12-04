@@ -8,7 +8,7 @@
 | --- | --- |
 | `npm run check` | 类型检查、架构边界（`check:architecture`）、单元/集成测试、文档链接（`check:docs`）与 npm 发布文件列表（`check:package`） |
 | `npm run test:e2e` | 近真机端到端测试：14 个端到端用例（12 个全链路真机场景 + 2 个双进程 OS 交接）。除 Fake iLink/CDN 与 Fake LLM 服务器外零 mock，运行真实 Pi SDK |
-| `npm run typecheck:pi` | 针对 Pi 1.2.0、1.4.0 的发布声明检查 API 兼容性；开发基线 Pi 1.6.0 由 `npm run typecheck` 覆盖 |
+| `npm run typecheck:pi` | 针对 Pi 1.2.0、1.4.0 的发布声明检查 API 兼容性；开发基线 Pi 1.7.0 由 `npm run typecheck` 覆盖 |
 | `npm run audit:production` | 生产依赖已知漏洞审计，high/critical 直接失败 |
 | `npm audit` | 完整开发依赖树审计 |
 
@@ -82,7 +82,7 @@ PI_WECHAT_DEBUG=1 PI_WECHAT_DEBUG_FILE="$PWD/debug.log" pi
 
 Dependabot 每周把 npm 与 GitHub Actions 的版本更新合并为一个指向 `develop` 的 PR（最多同时存在一个）；忽略主版本升级（需维护者显式决定），minor/patch 正常参与。无自动合并，合并前人工确认行为与 CI。安全告警与更新是独立的仓库设置，与此分组互不影响。
 
-审计失败时，检查受影响的依赖路径、公告与修复版本，更新锁文件并重跑检查。锁文件的开发基线为 Pi `1.6.0`；宿主升级后用 `npm ls undici` 确认版本，运行两项审计并检查 Pi API 兼容性。用户自行更新自己的 Pi 安装。兼容样本在 `scripts/check-pi-compat.mjs` 中维护，宿主 API 变化时补充对应版本。
+审计失败时，检查受影响的依赖路径、公告与修复版本，更新锁文件并重跑检查。锁文件的开发基线为 Pi `1.7.0`；宿主升级后用 `npm ls undici` 确认版本，运行两项审计并检查 Pi API 兼容性。用户自行更新自己的 Pi 安装。兼容样本在 `scripts/check-pi-compat.mjs` 中维护，宿主 API 变化时补充对应版本。
 
 ## 发布与回滚
 
