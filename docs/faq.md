@@ -43,7 +43,7 @@ Wait for the success reply containing the new session ID before sending another 
 
 One bridge may own the shared local account state at a time. In the old session, run `/wechat stop`, then `/wechat start` in the new session; alternatively, follow the new session's takeover prompt. Cooperative handoff requires extension 0.4.4+ on both sides; older owners need a manual stop.
 
-`/wechat config handoff auto` skips the confirmation for cooperative handoff in the interactive UI. Headless sessions do not automatically take over. Handoff transfers the bridge, not the old conversation history, and does not cancel the old AI task. Do not manually delete a live session's lock to bypass ownership.
+`/wechat config handoff auto` skips the confirmation for cooperative handoff in the interactive TUI. Headless sessions do not automatically take over, and sessions that are not the interactive TUI (RPC, JSON, print — bot chats, IDE panes, scripts) never show the takeover dialog either: stop the bridge in the owning session first. Handoff transfers the bridge, not the old conversation history, and does not cancel the old AI task. Do not manually delete a live session's lock to bypass ownership.
 
 Exception for a genuinely dead session: if a handoff times out and the old session exited abnormally, its PID may have been reused by an unrelated process, so the lock can keep looking alive. Only after you have confirmed that no other pi session is running, delete `~/.pi/agent/wechat-assistant/session.lock` and run `/wechat start` again.
 

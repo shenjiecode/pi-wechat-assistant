@@ -107,7 +107,7 @@ describe('bridge bidirectional sync and lifecycle', () => {
     handlers = {}; commands = {}; activeTools = ['read', 'bash']; registeredTools = new Map()
     sendUserMessage = vi.fn()
     ctx = {
-      cwd: process.cwd(), hasUI: true, isIdle: vi.fn(() => true), waitForIdle: vi.fn(),
+      cwd: process.cwd(), hasUI: true, mode: 'tui', isIdle: vi.fn(() => true), waitForIdle: vi.fn(),
       model: { provider: 'test', id: 'test-model' },
       modelRegistry: { hasConfiguredAuth: vi.fn(() => true), getApiKeyAndHeaders: vi.fn() },
       sessionManager: { getSessionId: () => 'test-session', getBranch: () => [] },
@@ -357,6 +357,33 @@ describe('bridge bidirectional sync and lifecycle', () => {
     expect(printed.join('')).toContain('424242')
     expect(state.requestHandoff).not.toHaveBeenCalled()
     expect(activeTools).toEqual(['read', 'bash'])
+  })
+
+  it.each(['rpc', 'json', 'print'] as const)('does not emit a takeover dialog from a non-TUI %s host', async mode => {
+    // Pi reports hasUI: true in RPC mode, but bot/IDE surfaces may never answer
+    // the dialog: an unanswered select() blocks session_start forever.
+    state.config.autoStart = true
+    state.lockState = { kind: 'other', pid: 424242, sessionId: 'other-session', protocol: 1 }
+    ctx.mode = mode
+    ctx.hasUI = mode === 'rpc'
+    await handlers.session_start({}, ctx)
+    expect(ctx.ui.select).not.toHaveBeenCalled()
+    expect(state.requestHandoff).not.toHaveBeenCalled()
+    expect(state.debugLog.mock.calls.flat().join('\n')).toContain('event=HANDOFF_NON_INTERACTIVE')
+    expect(activeTools).toEqual(['read', 'bash'])
+    if (ctx.hasUI) {
+      expect(ctx.ui.notify).toHaveBeenCalledWith(expect.stringContaining('424242'), 'error')
+    }
+  })
+
+  it('does not emit a takeover dialog for a manual start from an RPC host', async () => {
+    state.lockState = { kind: 'other', pid: 424242, sessionId: 'other-session', protocol: 1 }
+    ctx.mode = 'rpc'
+    await command('start')
+    expect(ctx.ui.select).not.toHaveBeenCalled()
+    expect(state.requestHandoff).not.toHaveBeenCalled()
+    expect(ctx.ui.notify).toHaveBeenCalledWith(expect.stringContaining('无界面或非交互模式'), 'error')
+    expect(ctx.ui.notify).toHaveBeenCalledWith(expect.stringContaining('424242'), 'error')
   })
 
   it('keeps source changes behind the idle boundary from the settings window', async () => {

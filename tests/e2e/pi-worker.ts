@@ -136,6 +136,8 @@ async function main(): Promise<void> {
 
   const bind = async (session: any) => session.bindExtensions({
     uiContext,
+    // This harness stands in for the interactive TUI (it answers dialogs).
+    mode: 'tui',
     commandContextActions: { newSession: (options: any) => runtime.newSession(options) },
     onError: (error: unknown) => emit({ event: 'extension-error', error: String(error) }),
   })
