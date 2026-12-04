@@ -44,6 +44,17 @@ export type Ctx = ExtensionContext | ExtensionCommandContext
 export const WECHAT_TOOL_NAMES = ['send_file_to_wechat', 'send_image_to_wechat']
 export const WECHAT_TOOL_STATUS_TYPE = 'wechat-assistant-tool-status'
 
+/**
+ * Only the interactive TUI guarantees a person is there to answer a dialog.
+ * Pi reports `hasUI: true` in RPC mode as well, but RPC surfaces (bot chats, IDE
+ * panes) may never answer an `extension_ui_request`, and an unanswered dialog
+ * blocks the caller — during auto-start that stalls `session_start` and the whole
+ * session with it. Non-TUI hosts must use the lock diagnostic instead.
+ */
+function canPrompt(ctx: Ctx, interactive: boolean): boolean {
+  return interactive && ctx.hasUI && ctx.mode === 'tui'
+}
+
 // ============================================================================
 // TurnContext — 单轮对话会话状态
 // ============================================================================
@@ -234,7 +245,7 @@ export class BridgeRuntime {
     let phase = 'credentials'
     let reason = 'START_FAILED'
     let owner: BridgeLockState = { kind: 'missing' }
-    const trace = (event: string, detail = '') => debugLog(`[bridge-start] callerPid=${process.pid} source=${source} interactive=${ctx.hasUI && interactive} event=${event} phase=${phase} elapsedMs=${Math.max(0, Date.now() - startedAt)} ${bridgeLockMetadata(owner)}${detail ? ' ' + detail : ''}`)
+    const trace = (event: string, detail = '') => debugLog(`[bridge-start] callerPid=${process.pid} source=${source} interactive=${canPrompt(ctx, interactive)} event=${event} phase=${phase} elapsedMs=${Math.max(0, Date.now() - startedAt)} ${bridgeLockMetadata(owner)}${detail ? ' ' + detail : ''}`)
     let acquired = false
     let handoffReleaseNotice = ''
     try {
@@ -256,7 +267,7 @@ export class BridgeRuntime {
       owner = await getBridgeLockState()
       trace('snapshot')
       check()
-      const blocker = bridgeStartBlocker(owner, ctx.hasUI && interactive)
+      const blocker = bridgeStartBlocker(owner, canPrompt(ctx, interactive))
       if (blocker) {
         reason = blocker.code
         this.notify(blocker.message, 'error')

@@ -8,7 +8,7 @@ English | [简体中文](https://github.com/shenjiecode/pi-wechat-assistant/blob
 
 This controls tool availability, not model memory: an already-issued provider request or completed send cannot be recalled, and a model attempting a remembered tool name while stopped receives a refusal with no message sent.
 
-`/wechat start` and `/wechat status` report the owner of the shared bridge lock. If another live process holds it and supports cooperative handoff, interactive `/wechat start` offers confirmation and waits up to 30 seconds for the owner to stop and release the lock. Timeout or uncertain ownership never forces takeover.
+`/wechat start` and `/wechat status` report the owner of the shared bridge lock. If another live process holds it and supports cooperative handoff, an interactive TUI `/wechat start` offers confirmation and waits up to 30 seconds for the owner to stop and release the lock. Timeout or uncertain ownership never forces takeover.
 
 ## Source marker and routing
 
