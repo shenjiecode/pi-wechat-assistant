@@ -2,7 +2,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { WechatPrompt } from '../../src/messaging/wechat-prompt.js'
-import { markWechatSource, appendWechatSystemRules, WECHAT_SOURCE_TAG } from '../../src/messaging/wechat-source.js'
+import {
+  markWechatSource,
+  formatWechatSystemRules,
+  appendWechatSystemRules,
+  appendWechatToolStatus,
+  WECHAT_SOURCE_TAG,
+} from '../../src/messaging/wechat-source.js'
 
 describe('WeChat reply template', () => {
   let directory: string
@@ -91,5 +97,12 @@ describe('WeChat system rules section', () => {
 
   it('uses the default marker when none is given', () => {
     expect(appendWechatSystemRules('BASE', 'R')).toContain(JSON.stringify(WECHAT_SOURCE_TAG))
+  })
+
+  it('formats unwrapped section body for Pi named sections and appends tool status on fallback', () => {
+    const body = formatWechatSystemRules('规则A', '[微信]')
+    expect(body).not.toContain('<wechat-system-rules>')
+    expect(body).toContain('规则A')
+    expect(appendWechatToolStatus('BASE', '已停止')).toBe('BASE\n\n<wechat-tool-status>\n已停止\n</wechat-tool-status>')
   })
 })

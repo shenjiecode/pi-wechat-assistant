@@ -11,7 +11,10 @@ if (!supportsPiSdk) {
 export default defineConfig({
   test: {
     include: ['tests/**/*.test.ts'],
-    exclude: [...configDefaults.exclude, ...(supportsPiSdk ? [] : ['tests/integration/new-session.test.ts', 'tests/e2e/**/*.test.ts'])],
+    exclude: [
+      ...configDefaults.exclude,
+      ...(supportsPiSdk ? [] : ['tests/integration/new-session.test.ts', 'tests/integration/prefix-stability.test.ts', 'tests/e2e/**/*.test.ts']),
+    ],
     environment: 'node',
   },
 })
