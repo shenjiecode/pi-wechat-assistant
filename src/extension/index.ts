@@ -13,7 +13,13 @@ import { registerNewSession } from './new-session.js'
 import { registerCommands } from './commands.js'
 import { formatError, extractTextFromMessageContent } from '../shared/utils.js'
 import { WECHAT_FILES_SUBDIR } from '../shared/constants.js'
-import { appendWechatSystemRules } from '../messaging/wechat-source.js'
+import {
+  WECHAT_SYSTEM_RULES_SECTION,
+  WECHAT_TOOL_STATUS_SECTION,
+  formatWechatSystemRules,
+  appendWechatSystemRules,
+  appendWechatToolStatus,
+} from '../messaging/wechat-source.js'
 import { BridgeRuntime, WECHAT_TOOL_NAMES, WECHAT_TOOL_STATUS_TYPE } from './runtime.js'
 import { summarizeModelError } from './model-failure.js'
 import { SUMMARY_REPLY_RULE } from './completion-summary.js'
@@ -61,7 +67,9 @@ export default function wechatAssistant(pi: ExtensionAPI) {
     if (config.autoStart && rt.client) await rt.startBridge(ctx, ctx.hasUI, 'auto-start')
   })
 
-  // Transient model context only: never persist stale stop notices in the session.
+  // Strip any legacy custom stop-notice messages without modifying unchanged histories:
+  // returning a changed list from `context` collapses mid-conversation system messages
+  // and moving a transient tail message breaks OpenAI reasoning prefix validation.
   pi.on('context', (event) => {
     let changed = false
     const messages = event.messages.filter(message => {
@@ -69,13 +77,6 @@ export default function wechatAssistant(pi: ExtensionAPI) {
       changed ||= stale
       return !stale
     })
-    if (rt.toolsRegistered && !rt.running) {
-      changed = true
-      messages.push({
-        role: 'custom', customType: WECHAT_TOOL_STATUS_TYPE, display: false, timestamp: Date.now(),
-        content: rt.contextNotice(),
-      })
-    }
     if (changed) return { messages }
   })
 
@@ -165,11 +166,29 @@ export default function wechatAssistant(pi: ExtensionAPI) {
     rt.queue.activeRequest = null
     if (!rt.running && rt.toolsRegistered) rt.pruneWechatTools()
     const config = resolveConfig()
-    if (!rt.running || !config.sourceEnabled || rt.wechatPrompt.rules === null) return
-    const rules = config.completionSummary
-      ? rt.wechatPrompt.rules + '\n' + SUMMARY_REPLY_RULE : rt.wechatPrompt.rules
-    return {
-      systemPrompt: appendWechatSystemRules(event.systemPrompt, rules, config.wechatTag),
+    const rules = rt.running && config.sourceEnabled && rt.wechatPrompt.rules !== null
+      ? (config.completionSummary ? rt.wechatPrompt.rules + '\n' + SUMMARY_REPLY_RULE : rt.wechatPrompt.rules)
+      : null
+    const stoppedNotice = !rt.running && rt.toolsRegistered ? rt.contextNotice() : null
+    const promptOptions = 'systemPromptOptions' in event ? event.systemPromptOptions : undefined
+    if (promptOptions && promptOptions.forceSystemPrompt === undefined) {
+      if (rules !== null) {
+        promptOptions.sections[WECHAT_SYSTEM_RULES_SECTION] = formatWechatSystemRules(rules, config.wechatTag)
+      } else {
+        delete promptOptions.sections[WECHAT_SYSTEM_RULES_SECTION]
+      }
+      if (stoppedNotice !== null) {
+        promptOptions.sections[WECHAT_TOOL_STATUS_SECTION] = stoppedNotice
+      } else {
+        delete promptOptions.sections[WECHAT_TOOL_STATUS_SECTION]
+      }
+      return
+    }
+    if (rules !== null) {
+      return { systemPrompt: appendWechatSystemRules(event.systemPrompt, rules, config.wechatTag) }
+    }
+    if (stoppedNotice !== null) {
+      return { systemPrompt: appendWechatToolStatus(event.systemPrompt, stoppedNotice) }
     }
   })
 
