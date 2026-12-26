@@ -1037,32 +1037,54 @@ describe('bridge bidirectional sync and lifecycle', () => {
     await command('start')
     await command('stop')
     activeTools.push('send_file_to_wechat', 'send_image_to_wechat')
-    expect(await handlers.before_agent_start({ systemPrompt: 'base', prompt: 'local' }, ctx)).toBeUndefined()
+    const event = { systemPrompt: 'base', systemPromptOptions: { sections: {} as Record<string, string> }, prompt: 'local' }
+    expect(await handlers.before_agent_start(event, ctx)).toBeUndefined()
+    expect(event.systemPromptOptions.sections['wechat-tool-status']).toContain('均不可用')
     expect(activeTools).toEqual(['read', 'bash'])
     for (const toolName of ['send_file_to_wechat', 'send_image_to_wechat']) {
       expect(await handlers.tool_call({ toolName, parentToolCallId: 'codemode/1' }, ctx)).toMatchObject({ block: true })
     }
   })
 
-  it('keeps stop notices transient and removes them on restart without changing history', async () => {
+  it('anchors stop notices in structured prompt sections, leaves context untouched, and clears them on restart', async () => {
     const history = [{ role: 'user', content: 'work', timestamp: 1 }]
     const original = structuredClone(history)
+    const legacy = [...history, { role: 'custom', customType: 'wechat-assistant-tool-status', content: 'old', display: false, timestamp: 2 }]
     expect(await handlers.context({ messages: history }, ctx)).toBeUndefined()
+    expect(await handlers.context({ messages: legacy }, ctx)).toEqual({ messages: history })
+
     await command('start')
     expect(await handlers.context({ messages: history }, ctx)).toBeUndefined()
+    const runningEvent = { systemPrompt: 'base', systemPromptOptions: { sections: { 'wechat-tool-status': 'stale' } as Record<string, string> }, prompt: 'work' }
+    expect(await handlers.before_agent_start(runningEvent, ctx)).toBeUndefined()
+    expect(runningEvent.systemPromptOptions.sections['wechat-tool-status']).toBeUndefined()
+
     await command('stop')
-    const stopped = await handlers.context({ messages: history }, ctx)
-    expect(stopped.messages).toHaveLength(2)
-    expect(stopped.messages[1]).toMatchObject({ role: 'custom', content: expect.stringContaining('均不可用') })
+    // Normal histories are untouched in `context` so Pi keeps mid-conversation system messages in place.
+    expect(await handlers.context({ messages: history }, ctx)).toBeUndefined()
     expect(history).toEqual(original)
-    const repeated = await handlers.context({ messages: stopped.messages }, ctx)
-    expect(repeated.messages).toHaveLength(2)
+    const stoppedEvent = { systemPrompt: 'base', systemPromptOptions: { sections: { 'wechat-system-rules': 'old-rules' } as Record<string, string> }, prompt: 'work' }
+    expect(await handlers.before_agent_start(stoppedEvent, ctx)).toBeUndefined()
+    expect(stoppedEvent.systemPromptOptions.sections['wechat-system-rules']).toBeUndefined()
+    expect(stoppedEvent.systemPromptOptions.sections['wechat-tool-status']).toContain('均不可用')
+
+    // Fallback when another extension already forced the full system prompt.
+    const forcedStopped = {
+      systemPrompt: 'forced base',
+      systemPromptOptions: { forceSystemPrompt: 'forced base', sections: {} as Record<string, string> },
+      prompt: 'work',
+    }
+    const forcedResult = await handlers.before_agent_start(forcedStopped, ctx)
+    expect(forcedResult?.systemPrompt).toContain('<wechat-tool-status>')
+    expect(forcedResult?.systemPrompt).toContain('均不可用')
+
     await command('start')
-    expect(await handlers.context({ messages: stopped.messages }, ctx)).toEqual({ messages: history })
+    expect(await handlers.context({ messages: legacy }, ctx)).toEqual({ messages: history })
     expect(await handlers.context({ messages: history }, ctx)).toBeUndefined()
-    expect(stopped.messages).toHaveLength(2)
-    await command('stop')
-    expect((await handlers.context({ messages: history }, ctx)).messages).toHaveLength(2)
+    const restartedEvent = { systemPrompt: 'base', systemPromptOptions: { sections: { 'wechat-tool-status': 'old-stop' } as Record<string, string> }, prompt: 'work' }
+    expect(await handlers.before_agent_start(restartedEvent, ctx)).toBeUndefined()
+    expect(restartedEvent.systemPromptOptions.sections['wechat-tool-status']).toBeUndefined()
+    expect(restartedEvent.systemPromptOptions.sections['wechat-system-rules']).toContain('仅在当前最新用户请求由微信桥接投递')
   })
 
   it('explains other-process ownership in status and retained tool calls', async () => {
@@ -1681,27 +1703,42 @@ describe('bridge bidirectional sync and lifecycle', () => {
     expect(state.client.sendText).toHaveBeenCalledTimes(1)
   })
 
-  it('appends the same fixed conditional system rules for WeChat and TUI turns while running', async () => {
+  it('sets the same fixed conditional system rules section for WeChat and TUI turns while running', async () => {
     await command('start')
     await command('config source on')
     const tools = [...activeTools]
     const content = await wechatInput('微信任务', true)
     expect(content).toMatch(/^\[微信\]/)
     expect(content).not.toContain('直接用正文提问')
-    const event = { systemPrompt: 'base system prompt', systemPromptOptions: { sections: { identity: 'base' } }, messageType: 'user', prompt: 'next TUI task' }
-    const result = await handlers.before_agent_start(event, ctx)
-    expect(result?.systemPrompt).toMatch(/^base system prompt\n\n<wechat-system-rules>/)
-    expect(result?.systemPrompt).toContain('直接用正文提问')
-    expect(result?.systemPrompt).toContain(JSON.stringify('[微信]'))
-    expect(result?.systemPrompt).toContain('仅在当前最新用户请求由微信桥接投递')
-    const wechatEvent = { systemPrompt: 'base system prompt', prompt: String(content) }
-    expect((await handlers.before_agent_start(wechatEvent, ctx))?.systemPrompt).toBe(result?.systemPrompt)
+    const event = { systemPrompt: 'base system prompt', systemPromptOptions: { sections: { identity: 'base' } as Record<string, string> }, messageType: 'user', prompt: 'next TUI task' }
+    expect(await handlers.before_agent_start(event, ctx)).toBeUndefined()
+    const section = event.systemPromptOptions.sections['wechat-system-rules']
+    expect(section).toBeDefined()
+    expect(section).not.toContain('<wechat-system-rules>')
+    expect(section).toContain('直接用正文提问')
+    expect(section).toContain(JSON.stringify('[微信]'))
+    expect(section).toContain('仅在当前最新用户请求由微信桥接投递')
+    expect(event.systemPromptOptions.sections.identity).toBe('base')
+
+    const wechatEvent = { systemPrompt: 'base system prompt', systemPromptOptions: { sections: {} as Record<string, string> }, prompt: String(content) }
+    expect(await handlers.before_agent_start(wechatEvent, ctx)).toBeUndefined()
+    expect(wechatEvent.systemPromptOptions.sections['wechat-system-rules']).toBe(section)
+
+    // Fallback when an earlier extension already forced the complete system prompt.
+    const forcedEvent = {
+      systemPrompt: 'forced prompt',
+      systemPromptOptions: { forceSystemPrompt: 'forced prompt', sections: {} as Record<string, string> },
+      prompt: String(content),
+    }
+    const forcedResult = await handlers.before_agent_start(forcedEvent, ctx)
+    expect(forcedResult?.systemPrompt).toMatch(/^forced prompt\n\n<wechat-system-rules>/)
+    expect(forcedResult?.systemPrompt).toContain('直接用正文提问')
     expect(activeTools).toEqual(tools)
+
     await command('config source off')
-    const off = { systemPrompt: 'unchanged' }
-    const original = structuredClone(off)
+    const off = { systemPrompt: 'unchanged', systemPromptOptions: { sections: { 'wechat-system-rules': 'stale' } as Record<string, string> } }
     expect(await handlers.before_agent_start(off, ctx)).toBeUndefined()
-    expect(off).toEqual(original)
+    expect(off.systemPromptOptions.sections['wechat-system-rules']).toBeUndefined()
     await handlers.agent_start({}, ctx)
     expect(await wechatInput('普通输入')).toBe('普通输入')
     expect(activeTools).toEqual(tools)

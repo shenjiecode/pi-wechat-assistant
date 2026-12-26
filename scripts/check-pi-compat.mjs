@@ -61,6 +61,9 @@ type SettledEvent = Extract<ExtensionEvent, { type: 'agent_settled' }>
 const boundaryPresent: BoundaryEvent extends never ? false : true = true
 const settledPresent: SettledEvent extends never ? false : true = true
 const settledAbortedTyped: IsAny<SettledEvent['aborted']> = false
+type BeforeStartEvent = Extract<ExtensionEvent, { type: 'before_agent_start' }>
+const sectionsTyped: IsAny<BeforeStartEvent['systemPromptOptions']['sections']> = false
+const forcedPromptTyped: IsAny<BeforeStartEvent['systemPromptOptions']['forceSystemPrompt']> = false
 declare const pi: ExtensionAPI
 const unsubscribe: () => void = pi.on('agent_settled', event => {
   const abortedIsTyped: IsAny<typeof event.aborted> = false
