@@ -8,6 +8,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-12-26
+
+### English
+
+- Fix OpenAI repeatedly dropping reasoning items with `prefix_mismatch` (and breaking Codex WebSocket continuation / prompt caching) after `/wechat stop` (#71, #72, thanks to @TallMessiWu). Stop appending a moving transient stop notice in the `context` hook, and manage both `<wechat-system-rules>` and `<wechat-tool-status>` through Pi's structured `systemPromptOptions.sections` so state changes anchor once at the start/stop/resume boundary without mutating earlier prefixes.
+- Update the development Pi SDK to 1.10.0 and Node.js type declarations to 22.20.8 (#69, #70). The minimum supported Pi version remains 1.2.0; users update their own Pi installation separately.
+
+### 中文
+
+- 修复 `/wechat stop` 停止桥接后 OpenAI 反复报 `prefix_mismatch` 丢弃历史推理项（并导致 Codex WebSocket 增量续传与提示词缓存失效）的问题（#71、#72，感谢 @TallMessiWu）。不再在 `context` 钩子末尾每次追加临时停止提示，改为通过 Pi 原生结构化 `systemPromptOptions.sections` 统一管理 `<wechat-system-rules>` 与 `<wechat-tool-status>`，让状态变更仅在启动、停止或恢复会话边界原地更新一次，不再改写历史前缀。
+- 更新开发用 Pi SDK 至 1.10.0、Node.js 类型声明至 22.20.8（#69、#70）。最低支持的 Pi 版本仍为 1.2.0，用户已安装的 Pi 需自行更新。
+
 ## [1.0.2] - 2026-12-04
 
 ### English
